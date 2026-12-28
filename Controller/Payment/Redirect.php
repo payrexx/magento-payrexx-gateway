@@ -39,6 +39,12 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
             return;
         }
 
+        // Only an unpaid Payrexx order gets a gateway, any other order stays unchanged.
+        if (!$this->isPayable($order)) {
+            $this->redirectToCheckoutCart();
+            return;
+        }
+
         // Create payrexx gateway using Payrexx Api
         $response = $this->createPayrexxGateway($order);
         if ($response) {
@@ -50,6 +56,25 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
         // If any exception occured cancel the current order
         // Add the ordered product into cart
         $this->executeCancelAction();
+    }
+
+    /**
+     * Check whether the order is unpaid and uses a Payrexx payment method
+     *
+     * @param  Order $order
+     * @return bool
+     */
+    private function isPayable(Order $order): bool
+    {
+        $payment = $order->getPayment();
+        if (!$payment || stripos((string) $payment->getMethod(), 'payrexx') === false) {
+            return false;
+        }
+        return in_array(
+            $order->getState(),
+            [Order::STATE_NEW, Order::STATE_PENDING_PAYMENT],
+            true
+        );
     }
 
     /**
