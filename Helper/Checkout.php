@@ -244,6 +244,37 @@ class Checkout
     }
 
     /**
+     * Get the amount paid on the gateway in the given currency, less the refunds
+     *
+     * @param  Gateway $gateway
+     * @param  string  $currency
+     * @return int
+     */
+    public function getPaidAmount(Gateway $gateway, string $currency): int
+    {
+        $amount = 0;
+        foreach ($gateway->getInvoices() ?: [] as $invoice) {
+            if (($invoice['currency'] ?? '') !== $currency) {
+                continue;
+            }
+            foreach ($invoice['transactions'] ?? [] as $transaction) {
+                $transactionAmount = abs((int) ($transaction['amount'] ?? 0));
+                switch ($transaction['status'] ?? '') {
+                    case Transaction::CONFIRMED:
+                        $amount += $transactionAmount;
+                        break;
+                    case Transaction::REFUNDED:
+                    case Transaction::PARTIALLY_REFUNDED:
+                        // A refund is an own transaction next to the confirmed one.
+                        $amount -= $transactionAmount;
+                        break;
+                }
+            }
+        }
+        return $amount;
+    }
+
+    /**
      * Check whether the customer can no longer start a payment on the gateway
      *
      * @param  Gateway $gateway
