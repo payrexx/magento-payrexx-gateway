@@ -90,6 +90,8 @@ $ bin/magento cache:clean
 2. Insert the URL to your shop and add /payrexx/payment/webhook
  (e.g. If your shop url is `http://www.example.com`, the Webhook URL will be `http://www.example.com/payrexx/payment/webhook`)
 
+3. Optional: copy the **signing key** of this webhook into the field **Webhook Signing Key** of the module configuration. Webhooks without a valid signature are then rejected. Remove other webhooks with the same URL first, because every webhook has its own signing key.
+
 ## Update
 
 To make use of a new update of the module the following steps need to completed.
