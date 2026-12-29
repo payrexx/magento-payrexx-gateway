@@ -26,14 +26,14 @@ use Payrexx\PaymentGateway\Controller\AbstractAction;
 class Checkout
 {
     /**
-     * Transactions with these statuses can not lead to a payment anymore
+     * Transactions with these statuses can not lead to a payment anymore.
+     * "insecure" is not one of them: its result is unknown, so it may be paid.
      */
     const FAILED_STATUSES = [
         Transaction::CANCELLED,
         Transaction::DECLINED,
         Transaction::ERROR,
         Transaction::EXPIRED,
-        Transaction::INSECURE,
     ];
 
     /**
