@@ -17,9 +17,9 @@
     ], function ($, $t) {
         'use strict';
 
-        // Login window opened by the connect button and the origin it was opened on
+        // Login window opened by the connect button and the platform it was opened for
         let connectWindow = null;
-        let connectOrigin = null;
+        let connectPlatform = null;
 
         // Wait for the document to be fully loaded
         $(function () {
@@ -35,7 +35,7 @@
                 }
                 let popupWindow = createPopup(platformUrl);
                 connectWindow = popupWindow;
-                connectOrigin = new URL(getLoginUrl(platformUrl)).origin;
+                connectPlatform = platformUrl;
 
                 let popupCheck;
                 popupCheck = setInterval(() => {
@@ -51,7 +51,9 @@
         // Receive postMessage from popup
         window.addEventListener('message', function (event) {
             // Only the login window opened above may send the credentials
-            if (!connectWindow || event.source !== connectWindow || event.origin !== connectOrigin) {
+            if (!connectWindow || event.source !== connectWindow
+                || event.origin !== `https://login.${connectPlatform}`
+            ) {
                 return;
             }
 
@@ -64,6 +66,9 @@
             const apiKey = event.data.instance.apikey;
             const instance = event.data.instance.name;
 
+            // The selection may have changed since the login window was opened
+            $('[name="groups[payrexx][groups][credentials][fields][platform][value]"]').val(connectPlatform);
+
             const apiKeyElement = $('input[name="groups[payrexx][groups][credentials][fields][api_secret][value]"]');
             apiKeyElement.val(apiKey)
 
@@ -74,8 +79,6 @@
 
             $('#save').click();
         });
-
-        const getLoginUrl = (platformUrl) => `https://login.${platformUrl}?action=connect&plugin_id=4`;
 
         const createPopup = (platformUrl) => {
             const popupWidth = 900;
@@ -101,7 +104,8 @@
             const top = dualScreenTop + (height - popupHeight) / 2;
 
             const params = `width=${popupWidth},height=${popupHeight},top=${top},left=${left},resizable=no,scrollbars=yes`
-            return window.open(getLoginUrl(platformUrl), 'Connect Payrexx', params);
+            const url = `https://login.${platformUrl}?action=connect&plugin_id=4`;
+            return window.open(url, 'Connect Payrexx', params);
         }
     });
 </script>
