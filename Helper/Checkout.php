@@ -21,7 +21,7 @@ use Payrexx\Models\Response\Transaction;
 use Payrexx\PaymentGateway\Controller\AbstractAction;
 
 /**
- * The Checkout helper help to give the current selected cart item detail
+ * The Checkout helper cancels unpaid orders and gives the ordered items back to the cart
  */
 class Checkout
 {
@@ -109,21 +109,51 @@ class Checkout
     }
 
     /**
-     * Cancel last order
+     * Check whether the order uses a Payrexx payment method
      *
-     * @param  string  $comment Comment text
-     * @return boolean True if order canceled successfully, false otherwise
+     * @param  Order $order
+     * @return bool
      */
-    public function cancelCurrentOrder($comment)
+    public function isPayrexxOrder(Order $order): bool
     {
-        $order = $this->checkoutSession->getLastRealOrder();
-        if ($order->getId() &&
-            $order->getState() !== \Magento\Sales\Model\Order::STATE_CANCELED
-        ) {
-            $order->registerCancellation($comment)->save();
-            return true;
+        $payment = $order->getPayment();
+        return $payment && stripos((string) $payment->getMethod(), 'payrexx') !== false;
+    }
+
+    /**
+     * Check whether the order is unpaid and uses a Payrexx payment method
+     *
+     * @param  Order $order
+     * @return bool
+     */
+    public function isUnpaidPayrexxOrder(Order $order): bool
+    {
+        return $this->isPayrexxOrder($order) && in_array(
+            $order->getState(),
+            [Order::STATE_NEW, Order::STATE_PENDING_PAYMENT],
+            true
+        );
+    }
+
+    /**
+     * Cancel an unpaid Payrexx order, if its gateway has no payment and can not be paid anymore
+     *
+     * @param  Order  $order
+     * @param  string $comment Comment text
+     * @return bool True if the order was canceled, false if it was left unchanged
+     */
+    public function cancelUnpaidOrder(Order $order, string $comment): bool
+    {
+        if (!$this->isUnpaidPayrexxOrder($order) || !$order->canCancel()) {
+            return false;
         }
-        return false;
+
+        if (!$this->releaseGateway($order)) {
+            return false;
+        }
+
+        $order->registerCancellation($comment)->save();
+        return true;
     }
 
     /**

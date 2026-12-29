@@ -13,10 +13,9 @@
  */
 namespace Payrexx\PaymentGateway\Observer;
 
-use Exception;
-
 use Magento\Framework\Event\ObserverInterface;
-use Magento\Sales\Model\Order;
+use Payrexx\PaymentGateway\Helper\Checkout;
+use Psr\Log\LoggerInterface;
 
 class RestoreCartObserver implements ObserverInterface
 {
@@ -26,12 +25,29 @@ class RestoreCartObserver implements ObserverInterface
     protected $checkoutSession;
 
     /**
+     * @var Checkout
+     */
+    private $checkoutHelper;
+
+    /**
+     * @var LoggerInterface
+     */
+    private $logger;
+
+    /**
      * @param \Magento\Checkout\Model\Session $checkoutSession
+     * @param Checkout $checkoutHelper
+     * @param LoggerInterface $logger
      * @codeCoverageIgnore
      */
-    public function __construct(\Magento\Checkout\Model\Session $checkoutSession)
-    {
+    public function __construct(
+        \Magento\Checkout\Model\Session $checkoutSession,
+        Checkout $checkoutHelper,
+        LoggerInterface $logger
+    ) {
         $this->checkoutSession = $checkoutSession;
+        $this->checkoutHelper = $checkoutHelper;
+        $this->logger = $logger;
     }
 
     /**
@@ -43,26 +59,11 @@ class RestoreCartObserver implements ObserverInterface
     {
         try {
             $order = $this->checkoutSession->getLastRealOrder();
-            if (!$order || !$order->getPayment()) {
-                return;
+            if ($this->checkoutHelper->cancelUnpaidOrder($order, 'Order cancelled by customer')) {
+                $this->checkoutHelper->restoreQuote();
             }
-
-            $paymentMethod = $order->getPayment()->getMethod();
-            $state = $order->getState();
-            if (stripos($paymentMethod, 'payrexx') === false) {
-                return;
-            }
-
-            // restore cart items.
-            if (in_array($state, [Order::STATE_NEW, Order::STATE_PENDING_PAYMENT])) {
-                $order->registerCancellation('Order cancelled by customer')->save();
-
-                $this->checkoutSession->restoreQuote();
-            }
-
-        } catch (Exception $e) {
-            // Nothing to do.
+        } catch (\Exception $e) {
+            $this->logger->error('Payrexx: restoring the cart failed: ' . $e->getMessage());
         }
-        return;
     }
 }

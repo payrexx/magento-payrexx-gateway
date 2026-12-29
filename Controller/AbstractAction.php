@@ -134,7 +134,8 @@ abstract class AbstractAction extends \Magento\Framework\App\Action\Action
         $this->context->getMessageManager()->addError(
             __('An error occurred while processing your payment. Please try again later.')
         );
-        if ($this->checkoutHelper->cancelCurrentOrder('')) {
+        $order = $this->checkoutSession->getLastRealOrder();
+        if ($this->checkoutHelper->cancelUnpaidOrder($order, '')) {
             $this->checkoutHelper->restoreQuote();
         }
         $this->redirectToCheckoutCart();
