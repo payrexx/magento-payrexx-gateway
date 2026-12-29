@@ -17,6 +17,10 @@
     ], function ($, $t) {
         'use strict';
 
+        // Login window opened by the connect button and the origin it was opened on
+        let connectWindow = null;
+        let connectOrigin = null;
+
         // Wait for the document to be fully loaded
         $(function () {
             // Attach a click event handler to our custom button
@@ -30,6 +34,8 @@
                     return;
                 }
                 let popupWindow = createPopup(platformUrl);
+                connectWindow = popupWindow;
+                connectOrigin = new URL(getLoginUrl(platformUrl)).origin;
 
                 let popupCheck;
                 popupCheck = setInterval(() => {
@@ -44,6 +50,11 @@
 
         // Receive postMessage from popup
         window.addEventListener('message', function (event) {
+            // Only the login window opened above may send the credentials
+            if (!connectWindow || event.source !== connectWindow || event.origin !== connectOrigin) {
+                return;
+            }
+
             const messageContainer = $('#payrexx_message_container');
             if (!event.data || !event.data.instance) {
                 messageContainer.html('<div class="message message-error">' + 'Credentials could not be imported' + '</div>');
@@ -63,6 +74,8 @@
 
             $('#save').click();
         });
+
+        const getLoginUrl = (platformUrl) => `https://login.${platformUrl}?action=connect&plugin_id=4`;
 
         const createPopup = (platformUrl) => {
             const popupWidth = 900;
@@ -88,8 +101,7 @@
             const top = dualScreenTop + (height - popupHeight) / 2;
 
             const params = `width=${popupWidth},height=${popupHeight},top=${top},left=${left},resizable=no,scrollbars=yes`
-            const url = `https://login.${platformUrl}?action=connect&plugin_id=4`;
-            return window.open(url, 'Connect Payrexx', params);
+            return window.open(getLoginUrl(platformUrl), 'Connect Payrexx', params);
         }
     });
 </script>
