@@ -239,6 +239,16 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             }
             return;
         }
+        // A confirmed transaction can be a partial payment, only the sum settles the order.
+        if ($state === Order::STATE_PROCESSING) {
+            $currency = (string) $order->getOrderCurrencyCode();
+            $paidAmount = $this->checkoutHelper->getPaidAmount($payrexxGateway, $currency);
+            $orderAmount = $this->checkoutHelper->getOrderAmount($order);
+            if ($paidAmount < $orderAmount) {
+                $this->reportUnderpayment($order, $paidAmount, $orderAmount, $currency, (string) $transaction['id']);
+                return;
+            }
+        }
         if ($state === Order::STATE_CANCELED && $order->canCancel()) {
             $order->registerCancellation('Order was canceled via Payrexx webhook')->save();
         } elseif (!$isInvoiceMissing) {
@@ -295,6 +305,40 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
                 );
             }
         }
+    }
+
+    /**
+     * Inform the merchant about a payment that does not cover the order
+     *
+     * @param Order  $order
+     * @param int    $paidAmount
+     * @param int    $orderAmount
+     * @param string $currency
+     * @param string $transactionId
+     */
+    private function reportUnderpayment(
+        Order $order,
+        int $paidAmount,
+        int $orderAmount,
+        string $currency,
+        string $transactionId
+    ) {
+        $comment = sprintf(
+            'Payrexx: %1$s %2$s received, but the order total is %1$s %3$s. The order was not marked as paid - '
+            . 'please check the payment in Payrexx. Transaction ID: %4$s.',
+            $currency,
+            number_format($paidAmount / 100, 2, '.', ''),
+            number_format($orderAmount / 100, 2, '.', ''),
+            $transactionId
+        );
+        if (!$this->addCommentOnce($order, $comment)) {
+            return;
+        }
+        $this->logger->warning('Payrexx Webhook: order ' . $order->getIncrementId() . ': ' . $comment);
+        ObjectManager::getInstance()->get(NotifierInterface::class)->addMajor(
+            'Payrexx: payment does not cover order ' . $order->getIncrementId(),
+            $comment
+        );
     }
 
     /**
