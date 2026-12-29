@@ -84,7 +84,7 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
         $gateway->setSkipResultPage(true);
         $gateway->setPsp([]);
         $gateway->setValidity(Checkout::GATEWAY_VALIDITY);
-        $gateway->setAmount((int)(string)($order->getGrandTotal() * 100));
+        $gateway->setAmount($this->checkoutHelper->getOrderAmount($order));
         $gateway->setCurrency($order->getOrderCurrencyCode());
 
         // Set order id as the reference id
@@ -103,14 +103,19 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
         );
 
         $baskets = $this->getBaskets($order);
-        // verify basket items amount equal to grand total
+        // Payrexx rounds quantities to 2 decimals and charges the sum of the basket.
         $basketAmount = 0;
         foreach ($baskets as $basket) {
-            $basketAmount += $basket['quantity'] * $basket['amount'];
+            $basketAmount += (int) round(round((float) $basket['quantity'], 2) * $basket['amount']);
         }
-        if ($basketAmount === $order->getGrandTotal() * 100) {
+        $orderAmount = $this->checkoutHelper->getOrderAmount($order);
+        if ($basketAmount === $orderAmount) {
             $gateway->setBasket($baskets);
         } else {
+            $this->logger->warning(
+                'Payrexx: basket of order ' . $order->getIncrementId() . ' not sent, its sum ' . $basketAmount
+                . ' differs from the order total ' . $orderAmount
+            );
             $purpose = $this->createPurposeByBasket($baskets);
             $gateway->setPurpose($purpose);
         }
@@ -237,7 +242,8 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
     private function getBaskets(Order $order): array
     {
         $baskets = [];
-        foreach ($order->getAllItems() as $product) {
+        // The price of a bundle or configurable product already includes its child items.
+        foreach ($order->getAllVisibleItems() as $product) {
             if ($product->getPrice() <= 0) {
                 continue;
             }
@@ -245,7 +251,7 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
                 'name' => $product->getName(),
                 'description' => $product->getDescription(),
                 'quantity' => $product->getQtyOrdered(),
-                'amount' => $product->getPriceInclTax() * 100,
+                'amount' => (int) round($product->getPriceInclTax() * 100),
                 'sku' => $product->getSku(),
             ];
         }
@@ -255,7 +261,7 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
             $baskets[] = [
                 'name' => 'Shipping',
                 'quantity' => 1,
-                'amount' => $shippingAmount * 100,
+                'amount' => (int) round($shippingAmount * 100),
             ];
         }
 
@@ -264,7 +270,7 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
             $baskets[] = [
                 'name' => 'Discount',
                 'quantity' => 1,
-                'amount' => $discountAmount * -100,
+                'amount' => (int) round($discountAmount * -100),
             ];
         }
         return $baskets;

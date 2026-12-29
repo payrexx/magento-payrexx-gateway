@@ -233,6 +233,17 @@ class Checkout
     }
 
     /**
+     * Get the grand total as it is charged by Payrexx, in the smallest unit of the order currency
+     *
+     * @param  Order $order
+     * @return int
+     */
+    public function getOrderAmount(Order $order): int
+    {
+        return (int) (string) ($order->getGrandTotal() * 100);
+    }
+
+    /**
      * Check whether the customer can no longer start a payment on the gateway
      *
      * @param  Gateway $gateway
