@@ -13,6 +13,7 @@ use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\ProductMetadataInterface;
 use Magento\Framework\Module\ModuleListInterface;
 use Magento\Sales\Model\Order;
+use Payrexx\PaymentGateway\Helper\Checkout;
 use Payrexx\PaymentGateway\Model\PaymentMethod;
 
 /**
@@ -82,7 +83,7 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
 
         $gateway->setSkipResultPage(true);
         $gateway->setPsp([]);
-        $gateway->setValidity(15);
+        $gateway->setValidity(Checkout::GATEWAY_VALIDITY);
         $gateway->setAmount((int)(string)($order->getGrandTotal() * 100));
         $gateway->setCurrency($order->getOrderCurrencyCode());
 

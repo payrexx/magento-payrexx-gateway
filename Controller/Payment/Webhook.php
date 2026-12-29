@@ -10,6 +10,7 @@
 namespace Payrexx\PaymentGateway\Controller\Payment;
 
 use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Notification\NotifierInterface;
 use Magento\Sales\Model\Order;
 use Payrexx\Models\Response\Transaction;
 
@@ -66,17 +67,19 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             $gateway->setId($gatewayId);
 
             $payrexxGateway = $payrexx->getOne($gateway);
-            $invoices = $payrexxGateway->getInvoices();
-            $invoice = end($invoices);
-
-            $transactions = $invoice['transactions'];
-            $transaction = end($transactions);
-
-            $status = $transaction['status'];
         } catch (\Payrexx\PayrexxException $e) {
             throw new \Exception('No Payrexx Gateway found with ID: ' . $gatewayId);
         }
 
+        // A gateway can have several payment attempts, the webhook belongs to one of them.
+        $transaction = null;
+        foreach ($this->checkoutHelper->getTransactions($payrexxGateway) as $gatewayTransaction) {
+            if ((string) ($gatewayTransaction['id'] ?? '') === (string) ($requestTransaction['id'] ?? '')) {
+                $transaction = $gatewayTransaction;
+            }
+        }
+
+        $status = $transaction['status'] ?? null;
         if ($status !== $requestTransactionStatus) {
             throw new \Exception('Corrupt webhook status');
         }
@@ -118,6 +121,17 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             return;
         }
         if (!$this->isAllowedToChangeState($order->getState(), $state)) {
+            return;
+        }
+        // A failed attempt does not cancel the order while the gateway is paid or can still be paid.
+        if ($state === Order::STATE_CANCELED
+            && ($this->checkoutHelper->hasLiveTransaction($payrexxGateway)
+                || !$this->checkoutHelper->isGatewayExpired($payrexxGateway))
+        ) {
+            // Only the comment is saved, a parallel webhook may have changed the order.
+            $order->addCommentToStatusHistory(
+                'Payrexx: payment attempt ' . $status . '. The order stays open.'
+            )->save();
             return;
         }
         // Forcing a canceled order to processing lets Magento close it, which is terminal.
@@ -172,6 +186,13 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
 
             $order->addCommentToStatusHistory($comment);
             $order->save();
+
+            if ($state === Order::STATE_PROCESSING) {
+                ObjectManager::getInstance()->get(NotifierInterface::class)->addMajor(
+                    'Payrexx: payment received for canceled order ' . $order->getIncrementId(),
+                    $comment
+                );
+            }
             return;
         }
         if ($state === Order::STATE_CANCELED && $order->canCancel()) {

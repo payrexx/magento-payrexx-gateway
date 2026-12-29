@@ -26,6 +26,11 @@ use Payrexx\PaymentGateway\Controller\AbstractAction;
 class Checkout
 {
     /**
+     * Minutes a gateway can be paid after its creation
+     */
+    const GATEWAY_VALIDITY = 15;
+
+    /**
      * Transactions with these statuses can not lead to a payment anymore.
      * "insecure" is not one of them: its result is unknown, so it may be paid.
      */
@@ -225,6 +230,18 @@ class Checkout
             }
         }
         return $transactions;
+    }
+
+    /**
+     * Check whether the customer can no longer start a payment on the gateway
+     *
+     * @param  Gateway $gateway
+     * @return bool
+     */
+    public function isGatewayExpired(Gateway $gateway): bool
+    {
+        $createdAt = (int) $gateway->getCreatedAt();
+        return $createdAt > 0 && $createdAt + self::GATEWAY_VALIDITY * 60 < time();
     }
 
     /**
