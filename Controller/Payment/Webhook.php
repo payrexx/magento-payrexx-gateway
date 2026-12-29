@@ -10,6 +10,8 @@
 namespace Payrexx\PaymentGateway\Controller\Payment;
 
 use Magento\Framework\App\ObjectManager;
+use Magento\Framework\Controller\ResultFactory;
+use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Framework\Notification\NotifierInterface;
 use Magento\Sales\Model\Order;
 use Payrexx\Models\Response\Transaction;
@@ -23,6 +25,11 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
 {
 
     const STATE_PAYREXX_PARTIAL_REFUND = 'payrexx_partial_refund';
+
+    /**
+     * Seconds to wait for another webhook of the same order, Payrexx waits 20 seconds for an answer
+     */
+    const LOCK_TIMEOUT = 15;
 
     /**
      * Executes to receive post values from request.
@@ -46,6 +53,31 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             throw new \Exception('No order found with ID ' . $orderId);
         }
 
+        // Payrexx can deliver the same event several times in parallel.
+        $lockManager = ObjectManager::getInstance()->get(LockManagerInterface::class);
+        $lockName = 'payrexx_webhook_' . $order->getId();
+        if (!$lockManager->lock($lockName, self::LOCK_TIMEOUT)) {
+            $this->logger->warning('Payrexx Webhook: order ' . $orderId . ' is locked by another request');
+            return $this->createResponse(503);
+        }
+        try {
+            // Another webhook may have changed the order while this one was waiting.
+            $this->processTransaction($this->getOrderDetailByOrderId($orderId), $requestTransaction);
+        } finally {
+            $lockManager->unlock($lockName);
+        }
+    }
+
+    /**
+     * Update the order by the transaction of the webhook
+     *
+     * @param Order $order
+     * @param array $requestTransaction
+     */
+    private function processTransaction(Order $order, array $requestTransaction)
+    {
+        $orderId = $order->getIncrementId();
+        $requestTransactionStatus = $requestTransaction['status'];
         $payment   = $order->getPayment();
         $gatewayId = $payment->getAdditionalInformation(
             static::PAYMENT_GATEWAY_ID
@@ -120,7 +152,12 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
         if (empty($state)) {
             return;
         }
-        if (!$this->isAllowedToChangeState($order->getState(), $state)) {
+        // If the invoice could not be created, a later delivery catches up on it and the mails.
+        $isInvoiceMissing = $state === Order::STATE_PROCESSING
+            && $order->getState() === Order::STATE_PROCESSING
+            && $order->canInvoice()
+            && !$order->hasInvoices();
+        if (!$isInvoiceMissing && !$this->isAllowedToChangeState($order->getState(), $state)) {
             return;
         }
         // A failed attempt does not cancel the order while the gateway is paid or can still be paid.
@@ -128,10 +165,11 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             && ($this->checkoutHelper->hasLiveTransaction($payrexxGateway)
                 || !$this->checkoutHelper->isGatewayExpired($payrexxGateway))
         ) {
-            // Only the comment is saved, a parallel webhook may have changed the order.
-            $order->addCommentToStatusHistory(
+            $this->addCommentOnce(
+                $order,
                 'Payrexx: payment attempt ' . $status . '. The order stays open.'
-            )->save();
+                . ' Transaction ID: ' . $transaction['id'] . '.'
+            );
             return;
         }
         // Forcing a canceled order to processing lets Magento close it, which is terminal.
@@ -197,7 +235,7 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
         }
         if ($state === Order::STATE_CANCELED && $order->canCancel()) {
             $order->registerCancellation('Order was canceled via Payrexx webhook')->save();
-        } else {
+        } elseif (!$isInvoiceMissing) {
             $order->setState($state);
             $order->setStatus($state);
             $order->addCommentToStatusHistory('Order Status updated via Payrexx Webhook');
@@ -216,8 +254,8 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
             $invoice = $invoiceService->prepareInvoice($order);
             $invoice->register();
             $invoice->pay();
-            $invoice->save();
 
+            // Saved together, so that no invoice is left without the paid amount of the order.
             $transactionSave = $transaction
                     ->addObject($invoice)
                     ->addObject($invoice->getOrder());
@@ -246,10 +284,41 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
                 $magentoInvoice->setEmailSent(true);
                 $magentoInvoice->save();
             } catch (\Exception $e) {
-                echo $e->getMessage();
-                exit;
+                $this->logger->error(
+                    'Payrexx Webhook: invoice mail of order ' . $orderId . ' not sent: ' . $e->getMessage()
+                );
             }
         }
+    }
+
+    /**
+     * Add a comment to the order, unless a previous delivery of the same event already did
+     *
+     * @param  Order  $order
+     * @param  string $comment
+     * @return bool True if the comment is new
+     */
+    private function addCommentOnce(Order $order, string $comment): bool
+    {
+        foreach ($order->getAllStatusHistory() as $history) {
+            if ($history->getComment() === $comment) {
+                return false;
+            }
+        }
+        // Only the comment is saved, the order itself is unchanged.
+        $order->addCommentToStatusHistory($comment)->save();
+        return true;
+    }
+
+    /**
+     * Create an empty response
+     *
+     * @param  int $code HTTP status code
+     * @return \Magento\Framework\Controller\ResultInterface
+     */
+    private function createResponse(int $code)
+    {
+        return $this->resultFactory->create(ResultFactory::TYPE_RAW)->setHttpResponseCode($code)->setContents('');
     }
 
     /**
