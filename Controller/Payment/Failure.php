@@ -13,10 +13,7 @@
  */
 namespace Payrexx\PaymentGateway\Controller\Payment;
 
-use Magento\Framework\App\ObjectManager;
 use Magento\Sales\Model\Order;
-use Payrexx\Models\Response\Gateway;
-use Payrexx\Models\Response\Transaction;
 
 /**
  * Class \Payrexx\PaymentGateway\Controller\Payment\Failure
@@ -29,83 +26,25 @@ class Failure extends \Payrexx\PaymentGateway\Controller\AbstractAction
      */
     public function execute()
     {
-        $objectManager = ObjectManager::getInstance();
-        $checkoutSession = $objectManager->create('\Magento\Checkout\Model\Session');
-        $quoteFactory = $objectManager->create('\Magento\Quote\Model\QuoteFactory');
+        $order = $this->checkoutSession->getLastRealOrder();
 
-        $order = $checkoutSession->getLastRealOrder();
-
-        if ($order && $order->getState() == Order::STATE_PENDING_PAYMENT) {
-            $this->checkoutHelper->cancelCurrentOrder('Order cancelled by customer');
-            $this->deletePayrexxGateway($order);
+        if (!$order->getId() || !$this->checkoutHelper->isPayrexxOrder($order)) {
+            return $this->_redirect('checkout/cart');
+        }
+        if (in_array($order->getState(), [Order::STATE_PROCESSING, Order::STATE_COMPLETE], true)) {
+            return $this->_redirect('checkout/onepage/success');
         }
 
-        $quote = $quoteFactory->create()->loadByIdWithoutStore($order->getQuoteId());
-        if ($quote->getId()) {
-            $quote->setIsActive(1)->setReservedOrderId(null)->save();
-            $checkoutSession->replaceQuote($quote);
-            $resultRedirect = $this->resultRedirectFactory->create();
-            $resultRedirect->setPath('checkout/cart');
+        if ($order->isCanceled()
+            || $this->checkoutHelper->cancelUnpaidOrder($order, 'Order cancelled by customer')
+        ) {
+            $this->checkoutHelper->restoreQuote();
             $this->messageManager->addWarningMessage('Your payrexx payment Failed.');
-            return $resultRedirect;
+        } elseif ($this->checkoutHelper->isUnpaidPayrexxOrder($order)) {
+            $this->messageManager->addNoticeMessage(
+                __('Your order %1 has been kept, because its payment may still be processed.', $order->getIncrementId())
+            );
         }
-        return $this->_redirect('checkout/onepage/failure');
-    }
-
-    /**
-     * Delete the Gateway
-     *
-     * @param Order $order
-     * @return void
-     */
-    private function deletePayrexxGateway($order): void
-    {
-        $payment = $order->getPayment();
-        $gatewayId = $payment->getAdditionalInformation(
-            static::PAYMENT_GATEWAY_ID
-        );
-        $payrexx = $this->getPayrexxInstance($order->getStoreId());
-        $gateway = ObjectManager::getInstance()->create(
-            '\Payrexx\Models\Request\Gateway'
-        );
-        $gateway->setId($gatewayId);
-        try {
-            $payrexxGateway = $payrexx->getOne($gateway);
-        } catch (\Payrexx\PayrexxException $e) {
-            return;
-        }
-        if ($payrexxGateway) {
-            $transaction = $this->getTransactionByGateway($payrexxGateway);
-            if ($transaction == null) {
-                try {
-                    $payrexx->delete($payrexxGateway);
-                } catch (\Payrexx\PayrexxException $e) {
-                    $this->logger->warning(
-                        'Payrexx Gateway deletion failed. Gateway ID: ' . $gatewayId
-                        . ' - ' . $e->getMessage()
-                    );
-                }
-            }
-        }
-    }
-
-    public function getTransactionByGateway(Gateway $payrexxGateway): ?array
-    {
-        if (!in_array($payrexxGateway->getStatus(), [Transaction::CONFIRMED, Transaction::WAITING])) {
-            return null;
-        }
-        $invoices = $payrexxGateway->getInvoices();
-        if (!$invoices || !$invoice = end($invoices)) {
-            return null;
-        }
-
-        if (!$transactions = $invoice['transactions']) {
-            return null;
-        }
-        $payrexxTransaction = end($transactions);
-        if (!in_array($payrexxTransaction['status'], [Transaction::CONFIRMED, Transaction::WAITING])) {
-            return null;
-        }
-        return $payrexxTransaction;
+        return $this->_redirect('checkout/cart');
     }
 }
