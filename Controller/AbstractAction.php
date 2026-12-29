@@ -12,8 +12,6 @@
  */
 namespace Payrexx\PaymentGateway\Controller;
 
-use Magento\Store\Model\ScopeInterface;
-
 /**
  * AbstractAction class is base class for Payrexx Payment Getaway
  */
@@ -124,11 +122,7 @@ abstract class AbstractAction extends \Magento\Framework\App\Action\Action
      */
     public function getPayrexxConfig($storeId = null)
     {
-        return $this->configSettings->getValue(
-            'payment/payrexx_payment',
-            ScopeInterface::SCOPE_STORE,
-            $storeId
-        );
+        return $this->checkoutHelper->getPayrexxConfig($storeId);
     }
 
     /**
@@ -179,12 +173,6 @@ abstract class AbstractAction extends \Magento\Framework\App\Action\Action
      */
     public function getPayrexxInstance($storeId = null)
     {
-        $config = $this->getPayrexxConfig($storeId);
-        $platform = !empty($config['platform']) ? $config['platform'] : '';
-        return $this->payrexxFactory->create([
-            'instance'  => $config['instance_name'],
-            'apiSecret' => $config['api_secret'],
-            'apiBaseDomain' => $platform,
-        ]);
+        return $this->checkoutHelper->getPayrexxInstance($storeId);
     }
 }
