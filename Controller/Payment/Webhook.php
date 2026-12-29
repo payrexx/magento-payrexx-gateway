@@ -11,6 +11,7 @@ namespace Payrexx\PaymentGateway\Controller\Payment;
 
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\Controller\ResultFactory;
+use Magento\Framework\Encryption\EncryptorInterface;
 use Magento\Framework\Lock\LockManagerInterface;
 use Magento\Framework\Notification\NotifierInterface;
 use Magento\Sales\Model\Order;
@@ -51,6 +52,11 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
         $order = $this->getOrderDetailByOrderId($orderId);
         if (!$order) {
             throw new \Exception('No order found with ID ' . $orderId);
+        }
+
+        if (!$this->isValidSignature($order->getStoreId())) {
+            $this->logger->warning('Payrexx Webhook: invalid or missing signature for order ' . $orderId);
+            return $this->createResponse(401);
         }
 
         // Payrexx can deliver the same event several times in parallel.
@@ -319,6 +325,28 @@ class Webhook extends \Payrexx\PaymentGateway\Controller\AbstractAction
     private function createResponse(int $code)
     {
         return $this->resultFactory->create(ResultFactory::TYPE_RAW)->setHttpResponseCode($code)->setContents('');
+    }
+
+    /**
+     * Check the signature of the webhook. Without a configured signing key every webhook is accepted.
+     *
+     * @param  int  $storeId
+     * @return bool
+     */
+    private function isValidSignature($storeId): bool
+    {
+        $signingKey = trim((string) ($this->getPayrexxConfig($storeId)['webhook_signing_key'] ?? ''));
+        if ($signingKey === '') {
+            return true;
+        }
+        // The admin saves the key encrypted, "bin/magento config:set" as plain text.
+        if (preg_match('/^\d+:\d+:/', $signingKey)) {
+            $signingKey = trim(ObjectManager::getInstance()->get(EncryptorInterface::class)->decrypt($signingKey));
+        }
+        return $signingKey !== '' && hash_equals(
+            hash_hmac('sha256', (string) $this->getRequest()->getContent(), $signingKey),
+            (string) $this->getRequest()->getHeader('X-Webhook-Signature')
+        );
     }
 
     /**
