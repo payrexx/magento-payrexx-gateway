@@ -45,6 +45,15 @@ class Redirect extends \Payrexx\PaymentGateway\Controller\AbstractAction
             return;
         }
 
+        // The order can already have a payment at Payrexx that no webhook has reported yet.
+        if (!$this->checkoutHelper->releaseGateway($order)) {
+            $this->messageManager->addNoticeMessage(
+                __('Your order %1 has been kept, because its payment may still be processed.', $order->getIncrementId())
+            );
+            $this->redirectToCheckoutCart();
+            return;
+        }
+
         // Create payrexx gateway using Payrexx Api
         $response = $this->createPayrexxGateway($order);
         if ($response) {
